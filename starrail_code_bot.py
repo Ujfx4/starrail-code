@@ -10,6 +10,7 @@ seen.json で管理するので、後から他の情報源に載っても二重�
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.request
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ WIKI = (
 GAME8 = "https://game8.jp/houkaistarrail/524795"
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 STATE = "seen.json"
+REMOTE_SEEN = "https://raw.githubusercontent.com/Ujfx4/starrail-code/main/seen.json"
 GIFT = "https://hsr.hoyoverse.com/gift"
 
 CODE_RE = re.compile(r"[A-Za-z0-9]{4,24}")
@@ -160,12 +162,41 @@ def post(payload_dict):
         r.read()
 
 
+def remote_seen():
+    """main の最新 seen.json を取る。
+
+    遅れて同時に始まった定期実行が concurrency で直列化されても、
+    後続の実行はトリガー時点の古いコミットを checkout するため、
+    手元の seen.json だけ見ると先行実行が投稿済みのコードを
+    もう一度投稿してしまう。投稿前に必ず最新の投稿済みと合わせる。
+    """
+    try:
+        subprocess.run(
+            ["git", "fetch", "--quiet", "origin", "main"],
+            check=True, timeout=30, capture_output=True,
+        )
+        out = subprocess.run(
+            ["git", "show", "origin/main:seen.json"],
+            check=True, timeout=30, capture_output=True, text=True,
+        ).stdout
+        return {str(c).lower() for c in json.loads(out)}
+    except Exception:
+        pass
+    try:
+        now = int(datetime.now(timezone.utc).timestamp())
+        return {str(c).lower() for c in get_json(f"{REMOTE_SEEN}?t={now}")}
+    except Exception as e:
+        print(f"remote seen check failed: {e}")
+        return set()
+
+
 def load_seen():
     try:
         with open(STATE, encoding="utf-8") as f:
-            return set(json.load(f))
+            seen = {str(c).lower() for c in json.load(f)}
     except FileNotFoundError:
-        return set()
+        seen = set()
+    return seen | remote_seen()
 
 
 def save_seen(seen):
@@ -197,12 +228,22 @@ def main():
                 merged[key] = (code, reward, valid, group, src)
 
     fresh = []
+    claimed = set(seen)
     for code, reward, valid, group, src in merged.values():
         if valid and valid < today:
             continue  # 期限切れは無視
-        if code.lower() in seen:
-            continue
+        keys = {code.lower()} | {c.lower() for c in group}
+        if keys & claimed:
+            continue  # 投稿済み、または同じコード群の別名
         fresh.append((code, reward, valid, group, src))
+        claimed |= keys
+
+    # 情報源の取得中に別の実行が投稿していた場合に備え、投稿直前にも確認
+    seen |= remote_seen()
+    fresh = [
+        item for item in fresh
+        if not ({item[0].lower()} | {c.lower() for c in item[3]}) & seen
+    ]
 
     if not fresh:
         print("no new codes")
@@ -242,6 +283,7 @@ def main():
     for code, reward, valid, group, src in fresh:
         for c in group:
             seen.add(c.lower())
+    seen |= remote_seen()
     save_seen(seen)
     print(f"posted {len(fresh)} codes")
 
