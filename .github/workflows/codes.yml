@@ -1,0 +1,37 @@
+name: starrail-codes
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+    - cron: "3,18,33,48 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: starrail-codes
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Post new codes
+        run: python3 starrail_code_bot.py
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+
+      - name: Save state
+        run: |
+          git config user.name "starrail-code-bot"
+          git config user.email "bot@users.noreply.github.com"
+          if [ -n "$(git status --porcelain seen.json)" ]; then
+            git add seen.json
+            git commit -m "chore: update seen codes"
+            git pull --rebase --autostash
+            git push
+          fi
