@@ -22,6 +22,10 @@ WIKI = (
 )
 GAME8 = "https://game8.jp/houkaistarrail/524795"
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+# 別サーバー用（任意）。未設定なら投稿先は1つだけ。
+WEBHOOK_2 = os.environ.get("DISCORD_WEBHOOK_URL_2", "").strip()
+ROLE_ID = "1582673567945068615"
+ROLE_ID_2 = "1582906018642399302"  # 別サーバー側のメンション先。空ならメンションなし
 STATE = "seen.json"
 REMOTE_SEEN = "https://raw.githubusercontent.com/Ujfx4/starrail-code/main/seen.json"
 GIFT = "https://hsr.hoyoverse.com/gift"
@@ -151,10 +155,10 @@ def game8_candidates():
     return out
 
 
-def post(payload_dict):
+def post(webhook, payload_dict):
     payload = json.dumps(payload_dict).encode("utf-8")
     req = urllib.request.Request(
-        WEBHOOK,
+        webhook,
         data=payload,
         headers={"Content-Type": "application/json", "User-Agent": "starrail-code-bot/1.0"},
     )
@@ -274,11 +278,24 @@ def main():
         "description": "\n".join(lines)[:4000],
         "color": 0x5F63B9,
     }
-    post({
-        "content": "<@&1582673567945068615>",
-        "embeds": [embed],
-        "allowed_mentions": {"roles": ["1582673567945068615"]},
-    })
+    # 投稿先ごとにメンション先が違う。片方が失敗してももう片方は送り、
+    # seen は記録する（失敗側への再送で成功側に二重投稿しないため）。
+    destinations = [(WEBHOOK, ROLE_ID)]
+    if WEBHOOK_2:
+        destinations.append((WEBHOOK_2, ROLE_ID_2))
+    posted = 0
+    for webhook, role_id in destinations:
+        payload = {"embeds": [embed], "allowed_mentions": {"roles": []}}
+        if role_id:
+            payload["content"] = f"<@&{role_id}>"
+            payload["allowed_mentions"] = {"roles": [role_id]}
+        try:
+            post(webhook, payload)
+            posted += 1
+        except Exception as e:
+            print(f"post failed for one destination: {e}")
+    if not posted:
+        sys.exit("all Discord posts failed")
 
     for code, reward, valid, group, src in fresh:
         for c in group:
