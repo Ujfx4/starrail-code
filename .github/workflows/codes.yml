@@ -24,6 +24,7 @@ jobs:
         run: python3 starrail_code_bot.py
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL_2: ${{ secrets.DISCORD_WEBHOOK_URL_2 }}
 
       - name: Save state
         run: |
